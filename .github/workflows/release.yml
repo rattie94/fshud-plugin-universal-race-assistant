@@ -19,6 +19,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Run Plugin Tests
+        run: npm test
+
       - name: Validate Plugin Manifest & Assets
         run: |
           node -e '
@@ -56,7 +59,7 @@ jobs:
           SLUG=$(node -e 'const id=JSON.parse(require("fs").readFileSync("fshud-plugin.json","utf8")).id; console.log(id.replace(/^org\.fshud\./,""))')
           ZIP_NAME="${SLUG}-${VERSION}.fshud-plugin.zip"
           mkdir -p dist
-          zip -r "dist/${ZIP_NAME}" . -x ".git/*" ".github/*" "node_modules/*" "dist/*" "*.zip" "*.sha256"
+          zip -r "dist/${ZIP_NAME}" . -x ".git/*" ".github/*" "node_modules/*" "dist/*" "test/*" "package.json" "package-lock.json" "*.zip" "*.sha256"
           (cd dist && sha256sum "${ZIP_NAME}" > "${ZIP_NAME}.sha256" && cat "${ZIP_NAME}.sha256")
           echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
 

@@ -1,0 +1,78 @@
+name: Validate, Package & Release FSHUD Plugin
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate Plugin Manifest & Assets
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const m = JSON.parse(fs.readFileSync("fshud-plugin.json", "utf8"));
+            if (m.manifestVersion !== 2) throw new Error("manifestVersion must be 2");
+            if (!m.id || !m.version || !m.apiVersion) throw new Error("Missing id/version/apiVersion");
+            if (!Array.isArray(m.panels) || m.panels.length === 0) throw new Error("At least one panel is required");
+            for (const p of m.panels) {
+              if (!fs.existsSync(p.entry)) throw new Error("Missing panel entry: " + p.entry);
+            }
+            const ref = process.env.GITHUB_REF || "";
+            if (ref.startsWith("refs/tags/v") && ref.slice(11) !== m.version) {
+              throw new Error(`Tag ${ref} does not match manifest version ${m.version}`);
+            }
+            const forbidden = new Set([".exe", ".bat", ".cmd", ".ps1", ".sh", ".dll", ".so", ".dylib", ".node"]);
+            const walk = (dir) => {
+              for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+                if (ent.name === ".git" || ent.name === ".github" || ent.name === "node_modules" || ent.name === "dist") continue;
+                const full = path.join(dir, ent.name);
+                if (ent.isDirectory()) walk(full);
+                else if (forbidden.has(path.extname(ent.name).toLowerCase())) {
+                  throw new Error("Forbidden file type: " + full);
+                }
+              }
+            };
+            walk(".");
+            console.log(`Validated ${m.id} v${m.version} (apiVersion ${m.apiVersion})`);
+          '
+
+      - name: Package Plugin ZIP & SHA-256
+        run: |
+          VERSION=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("fshud-plugin.json","utf8")).version)')
+          SLUG=$(node -e 'const id=JSON.parse(require("fs").readFileSync("fshud-plugin.json","utf8")).id; console.log(id.replace(/^org\.fshud\./,""))')
+          ZIP_NAME="${SLUG}-${VERSION}.fshud-plugin.zip"
+          mkdir -p dist
+          zip -r "dist/${ZIP_NAME}" . -x ".git/*" ".github/*" "node_modules/*" "dist/*" "*.zip" "*.sha256"
+          (cd dist && sha256sum "${ZIP_NAME}" > "${ZIP_NAME}.sha256" && cat "${ZIP_NAME}.sha256")
+          echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload Package Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP_NAME }}
+          path: |
+            dist/*.fshud-plugin.zip
+            dist/*.sha256
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.fshud-plugin.zip
+            dist/*.sha256
